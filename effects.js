@@ -119,7 +119,7 @@ export class Effects {
     if (!vision.hasMask) return;                                                                 // orang kembali ke depan efek
     const p = this.person.getContext('2d'); p.clearRect(0, 0, w, h); p.save(); flip(p);
     p.drawImage(video, 0, 0, w, h); p.globalCompositeOperation = 'destination-in'; p.drawImage(vision.mask, 0, 0, w, h); p.restore();
-    if (this.mode === 'aurora' && !MOBILE) { ctx.shadowColor = `hsl(${this.hue},100%,55%)`; ctx.shadowBlur = 16 * s; } // cahaya di tepi tubuh
+    if (this.mode === 'aurora') { ctx.shadowColor = `hsl(${this.hue},100%,55%)`; ctx.shadowBlur = 16 * s; } // cahaya di tepi tubuh
     ctx.drawImage(this.person, 0, 0); ctx.shadowBlur = 0;
   }
 }

@@ -9,76 +9,36 @@ export const MOBILE = /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent);
 
 export class Vision {
   async init() {
-    this.fs = await FilesetResolver.forVisionTasks(WASM);
+    const fs = await FilesetResolver.forVisionTasks(WASM);
+    const mk = async (cls, path, extra, order = ['GPU', 'CPU']) => {
+      for (const delegate of order) {
+        try { return await cls.createFromOptions(fs, { baseOptions: { modelAssetPath: path, delegate }, runningMode: 'VIDEO', ...extra }); }
+        catch (e) { console.warn(cls.name, delegate, e); }
+      }
+      return null;
+    };
+    this.hands = await mk(HandLandmarker, HAND, { numHands: 2, minHandDetectionConfidence: .6, minTrackingConfidence: .6 });
+    this.seg = await mk(ImageSegmenter, SEG, { outputConfidenceMasks: true, outputCategoryMask: false }, MOBILE ? ['CPU', 'GPU'] : ['GPU', 'CPU']); // di HP, delegate GPU segmentasi sering bermasalah
     this.mask = document.createElement('canvas'); // mask orang (alpha) -> dipakai effects.js
-    Object.assign(this, { hasMask: false, fb: false, healing: false, swapped: false, score: 0, invert: false, bad: 0, segMs: 0, handMs: 0 });
-    for (const delegate of ['GPU', 'CPU']) {
-      try {
-        this.hands = await HandLandmarker.createFromOptions(this.fs, { baseOptions: { modelAssetPath: HAND, delegate }, runningMode: 'VIDEO', numHands: 2, minHandDetectionConfidence: .6, minTrackingConfidence: .6 });
-        this.handDelegate = delegate; break;
-      } catch (e) { console.warn('Hand Landmarker', delegate, e); }
-    }
+    this.hasMask = false; this.score = 0; this.frames = 0; this.invert = false;
     if (!this.hands) throw new Error('Hand Landmarker gagal dimuat');
-    await this.makeSeg(MOBILE ? ['CPU', 'GPU'] : ['GPU', 'CPU']);
   }
-  async makeSeg(order) {
-    this.seg = null;
-    for (const delegate of order) {
-      try {
-        this.seg = await ImageSegmenter.createFromOptions(this.fs, { baseOptions: { modelAssetPath: SEG, delegate }, runningMode: 'VIDEO', outputConfidenceMasks: true, outputCategoryMask: false });
-        this.segDelegate = delegate; return;
-      } catch (e) { console.warn('Image Segmenter', delegate, e); }
-    }
-  }
-  // Jika mask rusak (kosong/penuh) di delegate pertama, coba delegate lain; jika tetap rusak -> mask sederhana.
-  async heal() {
-    if (this.healing || this.fb) return;
-    this.healing = true; this.hasMask = false; this.bad = 0;
-    try { this.seg?.close(); } catch {}
-    if (!this.swapped) { this.swapped = true; await this.makeSeg(this.segDelegate === 'CPU' ? ['GPU'] : ['CPU']); this.healing = false; }
-    else { this.healing = false; this.useFallback(); }
-  }
-  // Mask cadangan: siluet kepala + badan di tengah frame (kasar, tetapi efek tidak pernah menutupi wajah).
-  useFallback() {
-    if (this.fb) return;
-    try { this.seg?.close(); } catch {}
-    this.seg = null; this.fb = true; this.hasMask = true;
-    const c = this.mask; c.width = c.height = 256; const x = c.getContext('2d'); x.clearRect(0, 0, 256, 256);
-    x.filter = 'blur(8px)'; x.fillStyle = '#fff';
-    x.beginPath(); x.ellipse(128, 95, 44, 56, 0, 0, 6.283); x.fill();
-    x.beginPath(); x.moveTo(20, 256); x.quadraticCurveTo(30, 150, 128, 142); x.quadraticCurveTo(226, 150, 236, 256); x.fill();
-  }
-  detect(video, ts) {
-    const t = performance.now(), l = this.hands.detectForVideo(video, ts).landmarks;
-    this.handMs = this.handMs * .8 + (performance.now() - t) * .2; return l;
-  }
+  detect(video, ts) { return this.hands.detectForVideo(video, ts).landmarks; }
   segment(video, ts) {
-    if (!this.seg || this.fb || this.healing) return;
-    const t = performance.now();
-    try {
-      // Segmentasi pada versi KECIL frame (sisi terpanjang 256px): jauh lebih cepat -> bisa dijalankan tiap frame,
-      // sehingga mask sejajar dengan orang (tidak tertinggal) dan loop pengolahan mask ringan.
-      const vw = video.videoWidth, vh = video.videoHeight, L = 256, sw = vw >= vh ? L : Math.round(L * vw / vh), sh = vw >= vh ? Math.round(L * vh / vw) : L;
-      if (!this.small) { this.small = document.createElement('canvas'); this.sctx = this.small.getContext('2d'); }
-      if (this.small.width !== sw || this.small.height !== sh) { this.small.width = sw; this.small.height = sh; }
-      this.sctx.drawImage(video, 0, 0, sw, sh);
-      this.seg.segmentForVideo(this.small, ts, r => {
-        const m = r.confidenceMasks?.[0]; if (!m) return;
-        const { width: w, height: h } = m, d = m.getAsFloat32Array();
-        // Orientasi mask berbeda antar model/perangkat: kalibrasi TERUS-MENERUS (skor meluruh).
-        const mean = (x0, x1, y0, y1) => { let t = 0, n = 0; for (let y = y0 * h | 0; y < y1 * h; y++) for (let x = x0 * w | 0; x < x1 * w; x += 2) { t += d[y * w + x]; n++; } return t / n; };
-        const cm = mean(.38, .62, .45, .75), ed = (mean(.02, .12, .05, .3) + mean(.88, .98, .05, .3)) / 2;
-        if (Math.abs(cm - ed) > .15) { this.score = this.score * .97 + (cm - ed); this.invert = this.score < 0; }
-        if (this.mask.width !== w) { this.mask.width = w; this.mask.height = h; }
-        const cx = this.mask.getContext('2d'), img = (this.img && this.img.width === w && this.img.height === h) ? this.img : (this.img = cx.createImageData(w, h));
-        let mx = 0, mn = 1;
-        for (let i = 0; i < d.length; i++) { const v = d[i]; if (v > mx) mx = v; if (v < mn) mn = v; const q = ((this.invert ? 1 - v : v) - .2) * 2.5; img.data[i * 4 + 3] = q <= 0 ? 0 : q >= 1 ? 255 : q * 255; } // tepi lebih tegas & sedikit melebar
-        this.bad = (mx < .05 || mn > .95) ? this.bad + 1 : 0;   // mask kosong/penuh = rusak
-        cx.putImageData(img, 0, 0); this.hasMask = true;
-      });
-    } catch (e) { console.warn('segment', e); this.bad += 4; }
-    this.segMs = this.segMs * .8 + (performance.now() - t) * .2;
-    if (this.bad >= 8) this.heal();
+    if (!this.seg) return;
+    this.seg.segmentForVideo(video, ts, r => {
+      const m = r.confidenceMasks?.[0]; if (!m) return;
+      const { width: w, height: h } = m, d = m.getAsFloat32Array();
+      // Orientasi mask berbeda antar model/perangkat: kalibrasi TERUS-MENERUS (skor meluruh) sehingga bisa mengoreksi diri.
+      // Bandingkan area tengah badan (harusnya orang) dengan sudut atas kiri/kanan (harusnya latar).
+      const mean = (x0, x1, y0, y1) => { let t = 0, n = 0; for (let y = y0 * h | 0; y < y1 * h; y++) for (let x = x0 * w | 0; x < x1 * w; x += 2) { t += d[y * w + x]; n++; } return t / n; };
+      const cm = mean(.38, .62, .45, .75), ed = (mean(.02, .12, .05, .3) + mean(.88, .98, .05, .3)) / 2;
+      if (Math.abs(cm - ed) > .15) { this.score = this.score * .97 + (cm - ed); this.invert = this.score < 0; }
+      if (this.mask.width !== w) { this.mask.width = w; this.mask.height = h; }
+      const cx = this.mask.getContext('2d'), img = cx.createImageData(w, h);
+      for (let i = 0; i < d.length; i++) { const p = this.invert ? 1 - d[i] : d[i]; img.data[i * 4 + 3] = p * 255; }
+      cx.putImageData(img, 0, 0); this.hasMask = true;
+    });
   }
 }
 
