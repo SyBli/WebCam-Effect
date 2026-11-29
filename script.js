@@ -6,7 +6,8 @@ import { saveVideo, getLatest, getSettings, setSettings, persist } from './stora
 
 const $ = id => document.getElementById(id);
 let h3d = null, lastHeart = 0; const spawns = [];
-import('./hearts3d.js').then(m => { h3d = new m.Hearts3D(); }).catch(e => console.warn('Hati 3D (WebGL/Three.js) tidak tersedia', e));
+let heartsP = null; // modul hati 3D dimuat belakangan (setelah AI siap) agar tidak membebani saat kamera dinyalakan
+const loadHearts = () => heartsP || (heartsP = import('./hearts3d.js').then(m => { h3d = new m.Hearts3D(); }).catch(e => console.warn('Hati 3D (WebGL/Three.js) tidak tersedia', e)));
 // Maksimal 6 hati per 5 detik, jeda minimal 600 ms antar hati.
 function tryHeart(x, y, now) {
   while (spawns.length && now - spawns[0] > 5000) spawns.shift();
@@ -14,8 +15,8 @@ function tryHeart(x, y, now) {
   spawns.push(now); h3d.spawn(x, y);
 }
 const video = $('cam'), canvas = $('out'), ctx = canvas.getContext('2d');
-const cam = new Camera(video, getSettings().facing || 'user'), fx = new Effects(), vision = new Vision(), stab = new Stabilizer();
-let lastC = { type: null }; // hasil klasifikasi terakhir (di HP deteksi tangan tiap 2 frame)
+const cam = new Camera(video, getSettings().facing || 'user'), fx = new Effects(), vision = new Vision(), stab = new Stabilizer(4); // 4 deteksi berturut-turut
+let looping = false, lastRender = 0, lastDetect = 0;
 let ready = false, loading = false, frame = 0, rec = null, chunks = [], t0 = 0, timer = null, center = null;
 const fmt = s => `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 const status = (t, ok = true) => { $('status').textContent = t; $('dot').style.background = ok ? '#22c55e' : '#f59e0b'; };
@@ -30,26 +31,32 @@ async function toggleCamera() {
   if (!navigator.mediaDevices?.getUserMedia) return alert('Browser tidak mendukung kamera. Gunakan HTTPS atau localhost.');
   try { await cam.start(); } catch (e) { return alert('Kamera tidak bisa diakses: ' + e.message); }
   $('idle').hidden = true; $('camLabel').textContent = 'Matikan';
-  if (!ready && !loading) {
-    loading = true; status('Memuat AI…', false);
-    try { await vision.init(); ready = true; status(vision.seg ? 'Camera' : 'Camera (tanpa segmentasi)'); }
-    catch (e) { status('AI gagal dimuat', false); console.error(e); }
-    loading = false;
-  } else status('Camera');
-  requestAnimationFrame(loop);
+  status(ready ? (vision.seg ? 'Camera' : 'Camera (tanpa segmentasi)') : 'Memuat AI…', ready); // kamera tampil LANGSUNG; AI di latar belakang
+  loadAI();
+  if (!looping) { looping = true; requestAnimationFrame(loop); }
+}
+
+// MediaPipe dimuat di latar belakang sejak halaman dibuka, jadi biasanya sudah siap sebelum kamera dinyalakan.
+function loadAI() {
+  if (ready || loading) return;
+  loading = true; status('Memuat AI…', false);
+  vision.init().then(() => { ready = true; status(cam.on ? (vision.seg ? 'Camera' : 'Camera (tanpa segmentasi)') : 'Siap'); })
+    .catch(e => { status('AI gagal dimuat', false); console.error(e); })
+    .finally(() => { loading = false; loadHearts(); });
 }
 
 function loop() {
-  if (!cam.on) return;
+  if (!cam.on) { looping = false; return; }
   requestAnimationFrame(loop);
-  if (video.readyState < 2) return;
+  const now = performance.now();
+  if (now - lastRender < 28 || video.readyState < 2) return; // batasi ~30 fps (sesuai fps rekaman)
+  lastRender = now;
   const vw = video.videoWidth, vh = video.videoHeight, k = Math.min(1, (MOBILE ? 640 : 960) / Math.max(vw, vh));
   const w = Math.round(vw * k), h = Math.round(vh * k);
   if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; fx.resize(w, h); }
-  const now = performance.now();
-  if (ready) {
-    if (!MOBILE || frame % 2 === 0) lastC = classify(vision.detect(video, now));
-    const c = lastC;
+  if (ready && now - lastDetect >= (MOBILE ? 90 : 60)) {      // deteksi tangan ~11-16x/detik, bukan tiap frame
+    lastDetect = now;
+    const c = classify(vision.detect(video, now));
     if (c.center) center = c.center;
     if (c.type === 'heart') lastHeart = now;
     const ev = stab.update(c.type, now);
@@ -58,8 +65,8 @@ function loop() {
       if (center) tryHeart((cam.mirror ? 1 - center.x : center.x) * w, center.y * h, now);
     }
     else if (ev && now - lastHeart > 1200) { fx.setMode(ev); status(NAMES[ev]); }  // abaikan perubahan mode tepat setelah gesture hati
-    if (frame++ % (MOBILE ? 3 : 2) === 0 && (fx.mode === 'fireworks' || fx.mode === 'aurora')) vision.segment(video, now + .5); // segmentasi tiap 2 frame
   }
+  if (ready && (fx.mode === 'fireworks' || fx.mode === 'aurora') && frame++ % (MOBILE ? 3 : 2) === 0) vision.segment(video, now + .5); // segmentasi hanya saat dibutuhkan
   fx.render(ctx, video, vision, cam.mirror, now);
   if (h3d && h3d.count) { h3d.render(w, h); ctx.drawImage(h3d.canvas, 0, 0, w, h); } // hati 3D di depan pengguna
 }
@@ -110,4 +117,4 @@ $('full').onclick = () => document.fullscreenElement ? document.exitFullscreen()
 $('thumb').onclick = () => location.href = 'gallery.html';
 $('galBtn').onclick = () => location.href = 'gallery.html';
 addEventListener('pagehide', () => { stopRec(); cam.stop(); }); // hentikan kamera saat meninggalkan halaman
-persist(); loadThumb();
+persist(); loadThumb(); setTimeout(loadAI, 300);

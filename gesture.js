@@ -35,7 +35,7 @@ export class Vision {
       const cm = mean(.38, .62, .45, .75), ed = (mean(.02, .12, .05, .3) + mean(.88, .98, .05, .3)) / 2;
       if (Math.abs(cm - ed) > .15) { this.score = this.score * .97 + (cm - ed); this.invert = this.score < 0; }
       if (this.mask.width !== w) { this.mask.width = w; this.mask.height = h; }
-      const cx = this.mask.getContext('2d'), img = cx.createImageData(w, h);
+      const cx = this.mask.getContext('2d'), img = (this.img && this.img.width === w && this.img.height === h) ? this.img : (this.img = cx.createImageData(w, h));
       for (let i = 0; i < d.length; i++) { const p = this.invert ? 1 - d[i] : d[i]; img.data[i * 4 + 3] = p * 255; }
       cx.putImageData(img, 0, 0); this.hasMask = true;
     });
