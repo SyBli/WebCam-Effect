@@ -15,8 +15,8 @@ function tryHeart(x, y, now) {
   spawns.push(now); h3d.spawn(x, y);
 }
 const video = $('cam'), canvas = $('out'), ctx = canvas.getContext('2d');
-const cam = new Camera(video, getSettings().facing || 'user'), fx = new Effects(), vision = new Vision(), stab = new Stabilizer(4); // 4 deteksi berturut-turut
-let looping = false, lastRender = 0, lastDetect = 0;
+const cam = new Camera(video, getSettings().facing || 'user'), fx = new Effects(), vision = new Vision(), stab = new Stabilizer(MOBILE ? 3 : 4); // 4 deteksi berturut-turut
+let looping = false, lastRender = 0, lastDetect = 0, lastSeg = 0, modeAt = 0, fpsN = 0;
 let ready = false, loading = false, frame = 0, rec = null, chunks = [], t0 = 0, timer = null, center = null;
 const fmt = s => `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 const status = (t, ok = true) => { $('status').textContent = t; $('dot').style.background = ok ? '#22c55e' : '#f59e0b'; };
@@ -50,11 +50,11 @@ function loop() {
   requestAnimationFrame(loop);
   const now = performance.now();
   if (now - lastRender < 28 || video.readyState < 2) return; // batasi ~30 fps (sesuai fps rekaman)
-  lastRender = now;
+  lastRender = now; fpsN++;
   const vw = video.videoWidth, vh = video.videoHeight, k = Math.min(1, (MOBILE ? 640 : 960) / Math.max(vw, vh));
   const w = Math.round(vw * k), h = Math.round(vh * k);
   if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; fx.resize(w, h); }
-  if (ready && now - lastDetect >= (MOBILE ? 90 : 60)) {      // deteksi tangan ~11-16x/detik, bukan tiap frame
+  if (ready && now - lastDetect >= Math.max(MOBILE ? 90 : 60, vision.handMs * 3.5)) { // interval menyesuaikan kecepatan perangkat      // deteksi tangan ~11-16x/detik, bukan tiap frame
     lastDetect = now;
     const c = classify(vision.detect(video, now));
     if (c.center) center = c.center;
@@ -64,9 +64,12 @@ function loop() {
       if (fx.mode) { fx.setMode(null); status('Camera'); } // love menghentikan efek latar yang sedang berjalan
       if (center) tryHeart((cam.mirror ? 1 - center.x : center.x) * w, center.y * h, now);
     }
-    else if (ev && now - lastHeart > 1200) { fx.setMode(ev); status(NAMES[ev]); }  // abaikan perubahan mode tepat setelah gesture hati
+    else if (ev && now - lastHeart > 1200) { fx.setMode(ev); modeAt = now; status(NAMES[ev]); }  // abaikan perubahan mode tepat setelah gesture hati
   }
-  if (ready && (fx.mode === 'fireworks' || fx.mode === 'aurora') && frame++ % (MOBILE ? 3 : 2) === 0) vision.segment(video, now + .5); // segmentasi hanya saat dibutuhkan
+  if (ready && (fx.mode === 'fireworks' || fx.mode === 'aurora')) {   // segmentasi hanya saat dibutuhkan
+    if (!vision.fb && !vision.healing && (!vision.seg || (!vision.hasMask && now - modeAt > 2500))) { vision.useFallback(); status((NAMES[fx.mode] || '') + ' · mask sederhana', false); }
+    else if (now - lastSeg >= Math.max(MOBILE ? 110 : 50, vision.segMs * 3)) { lastSeg = now; vision.segment(video, now + .5); }
+  }
   fx.render(ctx, video, vision, cam.mirror, now);
   if (h3d && h3d.count) { h3d.render(w, h); ctx.drawImage(h3d.canvas, 0, 0, w, h); } // hati 3D di depan pengguna
 }
@@ -118,3 +121,11 @@ $('thumb').onclick = () => location.href = 'gallery.html';
 $('galBtn').onclick = () => location.href = 'gallery.html';
 addEventListener('pagehide', () => { stopRec(); cam.stop(); }); // hentikan kamera saat meninggalkan halaman
 persist(); loadThumb(); setTimeout(loadAI, 300);
+
+// Mode diagnosis: buka halaman dengan ?debug di akhir alamat untuk melihat fps, waktu deteksi, dan status mask.
+if (location.search.includes('debug')) {
+  const dbg = document.createElement('pre');
+  dbg.style.cssText = 'position:absolute;left:8px;top:60px;margin:0;padding:6px;background:#000a;color:#0f0;font:11px monospace;z-index:9;pointer-events:none;white-space:pre-wrap';
+  $('stage').appendChild(dbg);
+  setInterval(() => { dbg.textContent = `fps ${fpsN * 2}\nhand ${vision.handMs | 0}ms ${vision.handDelegate || '-'}\nseg ${vision.segMs | 0}ms ${vision.segDelegate || '-'}\nmask ${vision.hasMask} fb ${vision.fb} inv ${vision.invert} sc ${(vision.score || 0).toFixed(1)}\nres ${canvas.width}x${canvas.height}`; fpsN = 0; }, 500);
+}

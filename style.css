@@ -39,3 +39,5 @@ button,.btn,.round{font:inherit;color:inherit;border:0;cursor:pointer;text-decor
 .bigPlay{position:absolute;inset:0;margin:auto;width:76px;height:76px;border-radius:50%;background:#0008;font-size:1.8rem}
 .ctl{display:flex;gap:10px;align-items:center;margin:14px 0;font-size:.9rem}.ctl input{flex:1;accent-color:#3b82f6}.ic{background:none;font-size:1.2rem}
 .acts{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+
+.vh{position:absolute;width:2px;height:2px;opacity:0;pointer-events:none}
