@@ -65,10 +65,26 @@ function loop() {
 }
 
 // ---------- Perekaman (merekam canvas hasil compositing) ----------
+// Coba beberapa format satu per satu (MP4 lebih dulu, lalu WebM, lalu default browser) sampai ada yang bisa dibuat.
+const MIMES = ['video/mp4;codecs=avc1,mp4a.40.2', 'video/mp4;codecs=avc1', 'video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm', ''];
+function makeRecorder(stream) {
+  let err = new Error('MediaRecorder tidak tersedia');
+  if (typeof MediaRecorder === 'undefined') throw err;
+  for (const m of MIMES) {
+    if (m && !MediaRecorder.isTypeSupported(m)) continue;
+    for (const extra of [{ videoBitsPerSecond: MOBILE ? 2.5e6 : 4e6 }, {}]) {
+      try { return new MediaRecorder(stream, { ...(m ? { mimeType: m } : {}), ...extra }); } catch (e) { err = e; }
+    }
+  }
+  throw err;
+}
 function startRec() {
   const s = canvas.captureStream(30); if (cam.audioTrack) s.addTrack(cam.audioTrack);
-  const mime = ['video/mp4;codecs=avc1,mp4a.40.2', 'video/mp4;codecs=avc1', 'video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'] // MP4 diutamakan (lebih kompatibel).find(m => MediaRecorder.isTypeSupported?.(m));
-  try { rec = new MediaRecorder(s, mime ? { mimeType: mime, videoBitsPerSecond: MOBILE ? 2.5e6 : 4e6 } : {}); } catch { return alert('Perekaman tidak didukung browser ini.'); }
+  try { rec = makeRecorder(s); }
+  catch (e1) {
+    try { rec = makeRecorder(new MediaStream(s.getVideoTracks())); } // ulangi tanpa audio
+    catch (e2) { return alert('Perekaman tidak didukung browser ini. (' + (e2.name || 'Error') + ': ' + (e2.message || '') + ')\nCoba buka di Google Chrome.'); }
+  }
   chunks = []; rec.ondataavailable = e => e.data.size && chunks.push(e.data); rec.onstop = finish;
   rec.start(1000); t0 = Date.now();
   $('rec').hidden = false; $('recBtn').classList.add('on'); $('flip').disabled = true;
