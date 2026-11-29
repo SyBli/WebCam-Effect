@@ -68,7 +68,7 @@ function loop() {
   }
   if (ready && (fx.mode === 'fireworks' || fx.mode === 'aurora')) {   // segmentasi hanya saat dibutuhkan
     if (!vision.fb && !vision.healing && (!vision.seg || (!vision.hasMask && now - modeAt > 2500))) { vision.useFallback(); status((NAMES[fx.mode] || '') + ' · mask sederhana', false); }
-    else if (now - lastSeg >= Math.max(MOBILE ? 110 : 50, vision.segMs * 3)) { lastSeg = now; vision.segment(video, now + .5); }
+    else if (vision.segMs < 45 || ++lastSeg % 2 === 0) vision.segment(video, now + .5); // tiap frame (mask sejajar); tiap 2 frame hanya jika perangkat sangat lambat
   }
   fx.render(ctx, video, vision, cam.mirror, now);
   if (h3d && h3d.count) { h3d.render(w, h); ctx.drawImage(h3d.canvas, 0, 0, w, h); } // hati 3D di depan pengguna

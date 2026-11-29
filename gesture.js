@@ -56,7 +56,13 @@ export class Vision {
     if (!this.seg || this.fb || this.healing) return;
     const t = performance.now();
     try {
-      this.seg.segmentForVideo(video, ts, r => {
+      // Segmentasi pada versi KECIL frame (sisi terpanjang 256px): jauh lebih cepat -> bisa dijalankan tiap frame,
+      // sehingga mask sejajar dengan orang (tidak tertinggal) dan loop pengolahan mask ringan.
+      const vw = video.videoWidth, vh = video.videoHeight, L = 256, sw = vw >= vh ? L : Math.round(L * vw / vh), sh = vw >= vh ? Math.round(L * vh / vw) : L;
+      if (!this.small) { this.small = document.createElement('canvas'); this.sctx = this.small.getContext('2d'); }
+      if (this.small.width !== sw || this.small.height !== sh) { this.small.width = sw; this.small.height = sh; }
+      this.sctx.drawImage(video, 0, 0, sw, sh);
+      this.seg.segmentForVideo(this.small, ts, r => {
         const m = r.confidenceMasks?.[0]; if (!m) return;
         const { width: w, height: h } = m, d = m.getAsFloat32Array();
         // Orientasi mask berbeda antar model/perangkat: kalibrasi TERUS-MENERUS (skor meluruh).
@@ -66,7 +72,7 @@ export class Vision {
         if (this.mask.width !== w) { this.mask.width = w; this.mask.height = h; }
         const cx = this.mask.getContext('2d'), img = (this.img && this.img.width === w && this.img.height === h) ? this.img : (this.img = cx.createImageData(w, h));
         let mx = 0, mn = 1;
-        for (let i = 0; i < d.length; i++) { const v = d[i]; if (v > mx) mx = v; if (v < mn) mn = v; img.data[i * 4 + 3] = (this.invert ? 1 - v : v) * 255; }
+        for (let i = 0; i < d.length; i++) { const v = d[i]; if (v > mx) mx = v; if (v < mn) mn = v; const q = ((this.invert ? 1 - v : v) - .2) * 2.5; img.data[i * 4 + 3] = q <= 0 ? 0 : q >= 1 ? 255 : q * 255; } // tepi lebih tegas & sedikit melebar
         this.bad = (mx < .05 || mn > .95) ? this.bad + 1 : 0;   // mask kosong/penuh = rusak
         cx.putImageData(img, 0, 0); this.hasMask = true;
       });
