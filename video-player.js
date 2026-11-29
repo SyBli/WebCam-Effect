@@ -6,7 +6,7 @@ export function openPlayer(rec, { onClose, onDelete }) {
     <div class="plVid" id="pBox"><video id="pV" src="${url}" playsinline></video><button class="bigPlay" id="pBig">▶</button></div>
     <div class="ctl"><span id="pCur">00:00</span><input type="range" id="pSeek" min="0" max="${rec.duration}" step="0.05" value="0"><span>${fmt(rec.duration)}</span>
     <button id="pMute" class="ic">🔊</button><button id="pFull" class="ic">⛶</button></div>
-    <div class="acts"><a class="btn blue" id="pDl" download="${rec.name}.${ext}" href="${url}">⬇ Unduh</a><button class="btn red" id="pDel">🗑 Hapus Permanen</button></div></div>`;
+    <div class="acts"><a class="btn blue" id="pDl" download="${rec.name.replace(/[^\w\- ]+/g, '-')}.${ext}" href="${url}">⬇ Unduh</a><button class="btn red" id="pDel">🗑 Hapus Permanen</button></div></div>`;
   root.hidden = false;
   const $ = id => root.querySelector('#' + id), v = $('pV');
   v.onloadedmetadata = () => { if (!isFinite(v.duration)) { v.currentTime = 1e7; v.ontimeupdate = () => { v.ontimeupdate = null; v.currentTime = 0; }; } }; // perbaiki durasi WebM

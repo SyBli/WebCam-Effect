@@ -1,6 +1,6 @@
 // Halaman kamera: menghubungkan kamera, gesture, efek, perekaman & penyimpanan.
 import { Camera } from './camera.js';
-import { Vision, classify, Stabilizer } from './gesture.js';
+import { Vision, classify, Stabilizer, MOBILE } from './gesture.js';
 import { Effects, NAMES } from './effects.js';
 import { saveVideo, getLatest, getSettings, setSettings, persist } from './storage.js';
 
@@ -15,6 +15,7 @@ function tryHeart(x, y, now) {
 }
 const video = $('cam'), canvas = $('out'), ctx = canvas.getContext('2d');
 const cam = new Camera(video, getSettings().facing || 'user'), fx = new Effects(), vision = new Vision(), stab = new Stabilizer();
+let lastC = { type: null }; // hasil klasifikasi terakhir (di HP deteksi tangan tiap 2 frame)
 let ready = false, loading = false, frame = 0, rec = null, chunks = [], t0 = 0, timer = null, center = null;
 const fmt = s => `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 const status = (t, ok = true) => { $('status').textContent = t; $('dot').style.background = ok ? '#22c55e' : '#f59e0b'; };
@@ -42,12 +43,13 @@ function loop() {
   if (!cam.on) return;
   requestAnimationFrame(loop);
   if (video.readyState < 2) return;
-  const vw = video.videoWidth, vh = video.videoHeight, k = Math.min(1, 960 / Math.max(vw, vh));
+  const vw = video.videoWidth, vh = video.videoHeight, k = Math.min(1, (MOBILE ? 640 : 960) / Math.max(vw, vh));
   const w = Math.round(vw * k), h = Math.round(vh * k);
   if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; fx.resize(w, h); }
   const now = performance.now();
   if (ready) {
-    const hs = vision.detect(video, now), c = classify(hs);
+    if (!MOBILE || frame % 2 === 0) lastC = classify(vision.detect(video, now));
+    const c = lastC;
     if (c.center) center = c.center;
     if (c.type === 'heart') lastHeart = now;
     const ev = stab.update(c.type, now);
@@ -56,7 +58,7 @@ function loop() {
       if (center) tryHeart((cam.mirror ? 1 - center.x : center.x) * w, center.y * h, now);
     }
     else if (ev && now - lastHeart > 1200) { fx.setMode(ev); status(NAMES[ev]); }  // abaikan perubahan mode tepat setelah gesture hati
-    if (frame++ % 2 === 0 && (fx.mode === 'fireworks' || fx.mode === 'aurora')) vision.segment(video, now + .5); // segmentasi tiap 2 frame
+    if (frame++ % (MOBILE ? 3 : 2) === 0 && (fx.mode === 'fireworks' || fx.mode === 'aurora')) vision.segment(video, now + .5); // segmentasi tiap 2 frame
   }
   fx.render(ctx, video, vision, cam.mirror, now);
   if (h3d && h3d.count) { h3d.render(w, h); ctx.drawImage(h3d.canvas, 0, 0, w, h); } // hati 3D di depan pengguna
@@ -65,8 +67,8 @@ function loop() {
 // ---------- Perekaman (merekam canvas hasil compositing) ----------
 function startRec() {
   const s = canvas.captureStream(30); if (cam.audioTrack) s.addTrack(cam.audioTrack);
-  const mime = ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm', 'video/mp4'].find(m => MediaRecorder.isTypeSupported?.(m));
-  try { rec = new MediaRecorder(s, mime ? { mimeType: mime, videoBitsPerSecond: 4e6 } : {}); } catch { return alert('Perekaman tidak didukung browser ini.'); }
+  const mime = ['video/mp4;codecs=avc1,mp4a.40.2', 'video/mp4;codecs=avc1', 'video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'] // MP4 diutamakan (lebih kompatibel).find(m => MediaRecorder.isTypeSupported?.(m));
+  try { rec = new MediaRecorder(s, mime ? { mimeType: mime, videoBitsPerSecond: MOBILE ? 2.5e6 : 4e6 } : {}); } catch { return alert('Perekaman tidak didukung browser ini.'); }
   chunks = []; rec.ondataavailable = e => e.data.size && chunks.push(e.data); rec.onstop = finish;
   rec.start(1000); t0 = Date.now();
   $('rec').hidden = false; $('recBtn').classList.add('on'); $('flip').disabled = true;
@@ -78,7 +80,7 @@ async function finish() {
   clearInterval(timer); $('rec').hidden = true; $('recBtn').classList.remove('on'); $('flip').disabled = false; $('recTime').textContent = '00:00';
   const duration = (Date.now() - t0) / 1000, tc = document.createElement('canvas'); tc.width = 270; tc.height = Math.round(270 * canvas.height / canvas.width);
   tc.getContext('2d').drawImage(canvas, 0, 0, tc.width, tc.height);
-  const now = Date.now(), blob = new Blob(chunks, { type: rec.mimeType || 'video/webm' });
+  const now = Date.now(), blob = new Blob(chunks, { type: (rec.mimeType || 'video/webm').split(';')[0] });
   try {
     await saveVideo({ id: 'v' + now, name: 'EFFECT STUDIO ' + new Date(now).toLocaleString('id-ID'), date: now, duration, blob, thumb: tc.toDataURL('image/jpeg', .7) });
     loadThumb();

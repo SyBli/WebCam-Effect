@@ -5,18 +5,20 @@ const WASM = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm'
 const HAND = 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
 const SEG = 'https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter/float16/latest/selfie_segmenter.tflite';
 
+export const MOBILE = /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent);
+
 export class Vision {
   async init() {
     const fs = await FilesetResolver.forVisionTasks(WASM);
-    const mk = async (cls, path, extra) => {
-      for (const delegate of ['GPU', 'CPU']) {
+    const mk = async (cls, path, extra, order = ['GPU', 'CPU']) => {
+      for (const delegate of order) {
         try { return await cls.createFromOptions(fs, { baseOptions: { modelAssetPath: path, delegate }, runningMode: 'VIDEO', ...extra }); }
         catch (e) { console.warn(cls.name, delegate, e); }
       }
       return null;
     };
     this.hands = await mk(HandLandmarker, HAND, { numHands: 2, minHandDetectionConfidence: .6, minTrackingConfidence: .6 });
-    this.seg = await mk(ImageSegmenter, SEG, { outputConfidenceMasks: true, outputCategoryMask: false });
+    this.seg = await mk(ImageSegmenter, SEG, { outputConfidenceMasks: true, outputCategoryMask: false }, MOBILE ? ['CPU', 'GPU'] : ['GPU', 'CPU']); // di HP, delegate GPU segmentasi sering bermasalah
     this.mask = document.createElement('canvas'); // mask orang (alpha) -> dipakai effects.js
     this.hasMask = false; this.score = 0; this.frames = 0; this.invert = false;
     if (!this.hands) throw new Error('Hand Landmarker gagal dimuat');
@@ -27,12 +29,11 @@ export class Vision {
     this.seg.segmentForVideo(video, ts, r => {
       const m = r.confidenceMasks?.[0]; if (!m) return;
       const { width: w, height: h } = m, d = m.getAsFloat32Array();
-      // Orientasi mask berbeda antar model: kalibrasi otomatis (orang ada di tengah, tepi = latar).
-      if (this.frames < 20) {
-        let c = 0, e = 0; const y0 = h * .35 | 0, y1 = h * .75 | 0;
-        for (let y = y0; y < y1; y++) { c += d[y * w + (w >> 1)]; e += d[y * w + 2] + d[y * w + w - 3]; }
-        this.score += c - e / 2; if (++this.frames === 20) this.invert = this.score < 0;
-      }
+      // Orientasi mask berbeda antar model/perangkat: kalibrasi TERUS-MENERUS (skor meluruh) sehingga bisa mengoreksi diri.
+      // Bandingkan area tengah badan (harusnya orang) dengan sudut atas kiri/kanan (harusnya latar).
+      const mean = (x0, x1, y0, y1) => { let t = 0, n = 0; for (let y = y0 * h | 0; y < y1 * h; y++) for (let x = x0 * w | 0; x < x1 * w; x += 2) { t += d[y * w + x]; n++; } return t / n; };
+      const cm = mean(.38, .62, .45, .75), ed = (mean(.02, .12, .05, .3) + mean(.88, .98, .05, .3)) / 2;
+      if (Math.abs(cm - ed) > .15) { this.score = this.score * .97 + (cm - ed); this.invert = this.score < 0; }
       if (this.mask.width !== w) { this.mask.width = w; this.mask.height = h; }
       const cx = this.mask.getContext('2d'), img = cx.createImageData(w, h);
       for (let i = 0; i < d.length; i++) { const p = this.invert ? 1 - d[i] : d[i]; img.data[i * 4 + 3] = p * 255; }

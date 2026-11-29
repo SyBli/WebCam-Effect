@@ -1,4 +1,5 @@
 // Compositing: video -> efek latar -> orang (mask) -> (hati 3D digambar di script.js).
+const MOBILE = /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent);
 const R = (a, b) => a + Math.random() * (b - a);
 const PAL = ['#c04bff', '#ff6fb5', '#ffd36b', '#ffffff', '#6fffd0', '#ff5c5c', '#7aa8ff'];
 export const NAMES = { fireworks: 'Fireworks', aurora: 'Aurora Concert', storm: 'Thunderstorm' };
@@ -18,7 +19,7 @@ export class Effects {
   }
   // ---- Fireworks ----
   bang(w, h) {
-    const x = R(.12, .88) * w, y = R(.08, .5) * h, s = h / 700, n = 80 + R(0, 60) | 0, c = [PAL[Math.random() * PAL.length | 0], PAL[Math.random() * PAL.length | 0]];
+    const x = R(.12, .88) * w, y = R(.08, .5) * h, s = h / 700, n = (MOBILE ? 45 : 80) + R(0, MOBILE ? 25 : 60) | 0, c = [PAL[Math.random() * PAL.length | 0], PAL[Math.random() * PAL.length | 0]];
     for (let i = 0; i < n; i++) {
       const a = R(0, 6.283), v = R(.5, 1) * R(2, 6.5) * s * (Math.random() < .3 ? .5 : 1);
       this.parts.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life: 1, dec: R(.008, .016), c: c[i % 2], r: R(1, 2.4) * s * 1.4 });
